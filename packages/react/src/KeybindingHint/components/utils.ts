@@ -15,23 +15,22 @@ const keySortPriorities: Partial<Record<string, number>> = {
   function: 6,
 }
 
-const keySortPriority = (key: string, platform: Platform) => {
-  const resolvedKey = key === 'mod' ? (platform === 'apple' ? 'meta' : 'control') : key
-  return keySortPriorities[resolvedKey] ?? Infinity
-}
+const keySortPriority = (priority: string) => keySortPriorities[priority] ?? Infinity
+
+const compareLowercaseKeys = (a: string, b: string) => keySortPriority(a) - keySortPriority(b)
 
 /** Split and sort the chord keys in standard order. */
-export const splitChord = (chord: string, platform: Platform) =>
+export const splitChord = (chord: string) =>
   chord
     .split('+')
     .map(k => k.toLowerCase())
-    .sort((a, b) => keySortPriority(a, platform) - keySortPriority(b, platform))
+    .sort(compareLowercaseKeys)
 
 const splitSequence = (sequence: string) => sequence.split(' ')
 
 /** Plain string version of `Chord` for use in `aria` string attributes. */
 export const accessibleChordString = (chord: string, platform: Platform) =>
-  splitChord(chord, platform)
+  splitChord(chord)
     .map(key => accessibleKeyName(key, platform))
     .join(' ')
 

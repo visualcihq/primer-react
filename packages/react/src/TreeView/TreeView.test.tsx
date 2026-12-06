@@ -1889,7 +1889,7 @@ describe('Keyboard interactions', () => {
     })
 
     it('supports multiple typed characters', async () => {
-      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+      vi.useFakeTimers()
 
       render(
         <TreeView aria-label="Test tree">
