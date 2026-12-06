@@ -1,0 +1,90 @@
+name: VisualCI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  storybook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+      - run: npm ci
+      - run: npx turbo run build:storybook --filter=@primer/react -- --test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storybook-static
+          path: packages/react/storybook-static
+          retention-days: 1
+
+  # The @vrt tests as vrt-reports.yml runs them (8 shards, CI's retries).
+  # Screenshots that pass match their committed snapshot; for the ones that
+  # still fail, each shard keeps the render from its last attempt.
+  vrt:
+    needs: storybook
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: storybook-static
+          path: packages/react/storybook-static
+      - name: Run storybook
+        working-directory: packages/react
+        run: |
+          npx serve -l 6006 storybook-static &
+          sleep 5
+      - name: Run VRT
+        continue-on-error: true
+        uses: docker://mcr.microsoft.com/playwright:v1.64.1-jammy
+        env:
+          STORYBOOK_URL: 'http://172.17.0.1:6006'
+        with:
+          args: npx playwright test --grep @vrt --shard=${{ matrix.shard }}/8
+      - name: Take the renders of failing screenshots
+        run: sudo node .github/visualci/collect.mjs .playwright/results.json .playwright/snapshots failing-renders
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renders-${{ matrix.shard }}
+          path: failing-renders
+          if-no-files-found: ignore
+          retention-days: 1
+
+  upload:
+    needs: vrt
+    if: ${{ always() && needs.vrt.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: renders-*
+          path: renders
+          merge-multiple: true
+      - name: Collect the screenshots
+        run: |
+          mkdir -p visualci-images renders
+          cd .playwright/snapshots
+          find . -name '*-linux.png' | while read -r f; do cp "$f" "../../visualci-images/$(echo "${f#./}" | sed 's#/#--#g')"; done
+          cd ../..
+          echo "$(ls renders | wc -l) failing screenshots replaced by their renders"
+          cp renders/*.png visualci-images/ 2>/dev/null || true
+          ls visualci-images | wc -l
+      - uses: DocSpring/visualci/clients/github-action@v0.2.33
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-images
